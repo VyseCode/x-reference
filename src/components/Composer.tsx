@@ -7,6 +7,19 @@ import { relativeTime } from "./PostCard";
 
 const MAX = 280;
 
+export interface ComposerPollInput {
+  options: string[];
+  duration: "5m" | "1h" | "6h" | "1d" | "1w";
+}
+
+const POLL_DURATION_LABELS: { value: ComposerPollInput["duration"]; label: string }[] = [
+  { value: "5m", label: "5 minutes" },
+  { value: "1h", label: "1 hour" },
+  { value: "6h", label: "6 hours" },
+  { value: "1d", label: "1 day" },
+  { value: "1w", label: "1 week" },
+];
+
 export function Composer({
   me,
   placeholder = "What's happening?!",
@@ -19,24 +32,42 @@ export function Composer({
   placeholder?: string;
   replyTo?: ChirpPost | null;
   quotePost?: ChirpPost | null;
-  onSubmit: (content: string, opts: { mediaKind?: string; mediaHue?: number }) => Promise<void>;
+  onSubmit: (content: string, opts: { mediaKind?: string; mediaHue?: number; poll?: ComposerPollInput }) => Promise<void>;
   autoFocus?: boolean;
 }) {
   const [content, setContent] = useState("");
   const [busy, setBusy] = useState(false);
   const [withMedia, setWithMedia] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
+  const [pollDuration, setPollDuration] = useState<ComposerPollInput["duration"]>("1d");
   const remaining = MAX - content.length;
   const over = remaining < 0;
   const empty = content.trim().length === 0;
   const showRing = content.length > 0;
+  const pollValid =
+    !pollOpen ||
+    (pollOptions.filter((o) => o.trim().length > 0).length >= 2 &&
+      pollOptions.every((o) => o.trim().length <= 25) &&
+      new Set(pollOptions.map((o) => o.trim().toLowerCase())).size === pollOptions.length);
+  const canSubmit = !empty && !over && !busy && pollValid;
 
   async function submit() {
-    if (empty || over || busy) return;
+    if (!canSubmit) return;
     setBusy(true);
     try {
-      await onSubmit(content.trim(), withMedia ? { mediaKind: "gradient", mediaHue: Math.floor(Math.random() * 360) } : {});
+      const opts: { mediaKind?: string; mediaHue?: number; poll?: ComposerPollInput } = withMedia
+        ? { mediaKind: "gradient", mediaHue: Math.floor(Math.random() * 360) }
+        : {};
+      if (pollOpen) {
+        opts.poll = { options: pollOptions.map((o) => o.trim()), duration: pollDuration };
+      }
+      await onSubmit(content.trim(), opts);
       setContent("");
       setWithMedia(false);
+      setPollOpen(false);
+      setPollOptions(["", ""]);
+      setPollDuration("1d");
     } finally {
       setBusy(false);
     }
@@ -70,6 +101,66 @@ export function Composer({
               <span className="rounded-full bg-black/50 px-2 py-0.5 text-xs text-white">Simulated media will be attached</span>
             </div>
           ) : null}
+          {pollOpen ? (
+            <div className="mb-3 rounded-2xl border border-border-subtle p-3" aria-label="Poll options">
+              <div className="flex flex-col gap-2">
+                {pollOptions.map((opt, i) => (
+                  <div key={i} className="flex items-center gap-2">
+                    <input
+                      value={opt}
+                      onChange={(e) => setPollOptions((prev) => prev.map((o, j) => (j === i ? e.target.value : o)))}
+                      placeholder={`Choice ${i + 1}`}
+                      aria-label={`Poll choice ${i + 1}`}
+                      maxLength={25}
+                      className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-transparent px-3 py-2 text-[15px] text-text-primary placeholder:text-text-secondary focus:border-accent focus:outline-none"
+                    />
+                    {pollOptions.length > 2 ? (
+                      <button
+                        type="button"
+                        aria-label={`Remove choice ${i + 1}`}
+                        className="shrink-0 rounded-full p-1.5 text-text-secondary hover:bg-accent/10 hover:text-accent cursor-pointer"
+                        onClick={() => setPollOptions((prev) => prev.filter((_, j) => j !== i))}
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                {pollOptions.length < 4 ? (
+                  <button
+                    type="button"
+                    className="text-sm font-bold text-accent hover:underline cursor-pointer"
+                    onClick={() => setPollOptions((prev) => [...prev, ""])}
+                  >
+                    Add a choice
+                  </button>
+                ) : null}
+                <label className="flex items-center gap-2 text-sm text-text-secondary">
+                  Poll length
+                  <select
+                    value={pollDuration}
+                    onChange={(e) => setPollDuration(e.target.value as ComposerPollInput["duration"])}
+                    aria-label="Poll length"
+                    className="rounded-lg border border-border-subtle bg-black px-2 py-1.5 text-[15px] text-text-primary"
+                  >
+                    {POLL_DURATION_LABELS.map((d) => (
+                      <option key={d.value} value={d.value}>{d.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="ml-auto text-sm font-bold text-danger hover:underline cursor-pointer"
+                  onClick={() => { setPollOpen(false); setPollOptions(["", ""]); }}
+                >
+                  Remove poll
+                </button>
+              </div>
+              {!pollValid ? <p className="mt-2 text-sm text-danger">Add 2–4 unique choices (max 25 chars each).</p> : null}
+            </div>
+          ) : null}
           {quotePost ? (
             <div className="mb-3 rounded-2xl border border-border-subtle p-3">
               <div className="flex items-center gap-2 text-[15px]">
@@ -88,7 +179,15 @@ export function Composer({
               <button type="button" aria-label="GIF (simulated)" title="GIF (simulated)" className="rounded-full p-2 hover:bg-accent/10 cursor-pointer" onClick={() => setWithMedia(true)}>
                 <GifIcon size={20} />
               </button>
-              <button type="button" aria-label="Poll (simulated)" title="Poll (simulated)" className="rounded-full p-2 hover:bg-accent/10 cursor-pointer" onClick={() => setContent((c) => (c ? c + "\n" : c) + "Poll: Option A / Option B")}>
+              <button
+                type="button"
+                aria-label={pollOpen ? "Remove poll" : "Add poll"}
+                title={pollOpen ? "Remove poll" : "Add poll"}
+                aria-pressed={pollOpen}
+                className={`rounded-full p-2 hover:bg-accent/10 cursor-pointer ${pollOpen ? "bg-accent/15" : ""}`}
+                disabled={Boolean(replyTo || quotePost)}
+                onClick={() => setPollOpen((v) => !v)}
+              >
                 <PollIcon size={20} />
               </button>
               <button type="button" aria-label="Emoji (simulated)" title="Emoji (simulated)" className="rounded-full p-2 hover:bg-accent/10 cursor-pointer" onClick={() => setContent((c) => c + " ✨")}>
@@ -115,7 +214,7 @@ export function Composer({
                   </svg>
                 </span>
               ) : null}
-              <Button size="sm" disabled={empty || over || busy} onClick={submit} aria-label={replyTo ? "Reply" : "Post"}>
+              <Button size="sm" disabled={!canSubmit} onClick={submit} aria-label={replyTo ? "Reply" : "Post"}>
                 {busy ? <Spinner size={16} /> : replyTo ? "Reply" : "Post"}
               </Button>
             </div>
