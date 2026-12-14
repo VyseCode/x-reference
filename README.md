@@ -133,8 +133,10 @@ All responses use `{ok:true,data,meta?}` / `{ok:false,error:{code,message,detail
 | POST | `/api/notifications/read-all` | ✓ | Mark all read |
 | GET | `/api/bookmarks?cursor=&limit=` | ✓ | Own bookmarks |
 | GET/POST | `/api/lists` | ✓ | List index / create |
-| GET/PATCH/DELETE | `/api/lists/:id` | ✓ owner | List CRUD; `?posts=1` member feed |
+| GET/PATCH/DELETE | `/api/lists/:id` | ✓ owner (PATCH/DELETE); owner or any user if public (GET) | List CRUD; `?posts=1` member feed |
 | POST/DELETE | `/api/lists/:id/members` | ✓ owner | Add `{userId}` / remove `?userId=` |
+| GET | `/api/lists/discover?cursor=&limit=` | ✓ | Public lists, most-followed first (issue #11) |
+| POST/DELETE | `/api/lists/:id/follow` | ✓ | Follow/unfollow a public list (idempotent) |
 
 ## Simulation boundary
 
@@ -149,5 +151,5 @@ All responses use `{ok:true,data,meta?}` / `{ok:false,error:{code,message,detail
 - No password reset / email verification flow (demo accounts only).
 - JWT logout clears the cookie client-side; previously issued tokens remain valid until expiry (stateless JWT tradeoff — a denylist would be needed for instant revocation).
 - Search is regex/substring over indexed fields, not full-text ranking; trends are raw hashtag counts, not velocity-weighted.
-- Lists are private to their owner (no public lists or list followers).
+- Lists default to private; a list made public can be discovered and followed by any signed-in user, and unpublishing hides it immediately (existing followers lose access).
 - Density preference is stored but does not yet alter layout density.

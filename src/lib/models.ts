@@ -119,10 +119,27 @@ const listSchema = new Schema(
     description: { type: String, default: "", trim: true, maxlength: 100 },
     memberIds: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: [] },
     memberCount: { type: Number, default: 0, min: 0 },
+    // Public lists (issue #11): default false keeps every existing list
+    // private. followerCount is maintained atomically alongside
+    // ListFollower rows, mirroring memberCount above.
+    isPublic: { type: Boolean, default: false },
+    followerCount: { type: Number, default: 0, min: 0 },
   },
   { timestamps: true, strict: true }
 );
 listSchema.index({ ownerId: 1, createdAt: -1 });
+listSchema.index({ isPublic: 1, followerCount: -1, createdAt: -1, _id: -1 });
+
+const listFollowerSchema = new Schema(
+  {
+    seedKey: { type: String, unique: true, sparse: true },
+    listId: { type: Schema.Types.ObjectId, ref: "ChirpList", required: true },
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+  },
+  { timestamps: true, strict: true }
+);
+listFollowerSchema.index({ listId: 1, userId: 1 }, { unique: true });
+listFollowerSchema.index({ userId: 1, createdAt: -1 });
 
 export type UserDoc = InferSchemaType<typeof userSchema>;
 export type PostDoc = InferSchemaType<typeof postSchema>;
@@ -132,6 +149,7 @@ export type BookmarkDoc = InferSchemaType<typeof bookmarkSchema>;
 export type FollowDoc = InferSchemaType<typeof followSchema>;
 export type NotificationDoc = InferSchemaType<typeof notificationSchema>;
 export type ListDoc = InferSchemaType<typeof listSchema>;
+export type ListFollowerDoc = InferSchemaType<typeof listFollowerSchema>;
 
 export const User: Model<UserDoc> = (mongoose.models.User as Model<UserDoc>) ?? mongoose.model<UserDoc>("User", userSchema);
 export const Post: Model<PostDoc> = (mongoose.models.Post as Model<PostDoc>) ?? mongoose.model<PostDoc>("Post", postSchema);
@@ -142,5 +160,7 @@ export const Follow: Model<FollowDoc> = (mongoose.models.Follow as Model<FollowD
 export const Notification: Model<NotificationDoc> =
   (mongoose.models.Notification as Model<NotificationDoc>) ?? mongoose.model<NotificationDoc>("Notification", notificationSchema);
 export const ChirpList: Model<ListDoc> = (mongoose.models.ChirpList as Model<ListDoc>) ?? mongoose.model<ListDoc>("ChirpList", listSchema);
+export const ListFollower: Model<ListFollowerDoc> =
+  (mongoose.models.ListFollower as Model<ListFollowerDoc>) ?? mongoose.model<ListFollowerDoc>("ListFollower", listFollowerSchema);
 
 export { AVATAR_COLORS };

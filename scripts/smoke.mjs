@@ -252,6 +252,7 @@ async function main() {
   r = await req(jar, "POST", "/api/lists", { name: "Smoke List", description: "for smoke" });
   assert(r.status === 201, "create list 201", `got ${r.status} ${r.text.slice(0,150)}`);
   const listId = r.json?.data?.list?.id;
+  assert(r.json?.data?.list?.isPublic === false, "new list defaults private");
   r = await req(jar, "GET", "/api/lists");
   assert(r.status === 200 && r.json.data.lists.some((l) => l.id === listId), "lists index contains new list");
   // add maya as member (need her id)
@@ -260,9 +261,46 @@ async function main() {
   assert(r.status === 200 && r.json.data.list.memberCount === 1, "add list member", `got ${r.status} ${r.text.slice(0,150)}`);
   r = await req(jar, "GET", `/api/lists/${listId}?posts=1&limit=5`);
   assert(r.status === 200 && r.json.data.posts.length > 0, "list posts feed non-empty");
-  // other user cannot see list (ownership hiding 404)
+  // other user cannot see private list (ownership hiding 404)
   r = await req(mayaJar, "GET", `/api/lists/${listId}`);
-  assert(r.status === 404, "non-owner list access 404 (hiding)", `got ${r.status}`);
+  assert(r.status === 404, "non-owner private list access 404 (hiding)", `got ${r.status}`);
+  r = await req(mayaJar, "GET", `/api/lists/${listId}?posts=1`);
+  assert(r.status === 404, "non-owner private list feed 404 (hiding)", `got ${r.status}`);
+  r = await req(mayaJar, "GET", "/api/lists/discover?limit=50");
+  assert(r.status === 200 && !r.json.data.lists.some((l) => l.id === listId), "private list absent from discover");
+  r = await req(null, "GET", "/api/lists/discover");
+  assert(r.status === 401, "unauthenticated discover 401", `got ${r.status}`);
+
+  // Public lists (issue #11): publish -> discover -> follow -> feed -> unpublish
+  r = await req(jar, "PATCH", `/api/lists/${listId}`, { isPublic: true });
+  assert(r.status === 200 && r.json?.data?.list?.isPublic === true, "publish list public", `got ${r.status} ${r.text.slice(0,150)}`);
+  r = await req(mayaJar, "GET", `/api/lists/${listId}`);
+  assert(r.status === 200 && r.json.data.list.isMine === false && r.json.data.list.owner?.username === username, "non-owner reads public list + owner", `got ${r.status}`);
+  r = await req(mayaJar, "GET", "/api/lists/discover?limit=50");
+  assert(r.status === 200 && r.json.data.lists.some((l) => l.id === listId), "public list appears in discover");
+  r = await req(mayaJar, "POST", `/api/lists/${listId}/follow`);
+  assert(r.status === 200 && r.json?.data?.list?.followedByMe === true && r.json.data.list.followerCount === 1, "follow public list", `got ${r.status} ${r.text.slice(0,150)}`);
+  const fcAfterFollow = r.json.data.list.followerCount;
+  r = await req(mayaJar, "POST", `/api/lists/${listId}/follow`);
+  assert(r.status === 200 && r.json.data.list.followerCount === fcAfterFollow, "double-follow idempotent count");
+  r = await req(jar, "POST", `/api/lists/${listId}/follow`);
+  assert(r.status === 400, "owner follow own list 400", `got ${r.status}`);
+  r = await req(mayaJar, "GET", `/api/lists/${listId}?posts=1&limit=5`);
+  assert(r.status === 200 && r.json.data.posts.length > 0, "follower reads public list feed");
+  r = await req(mayaJar, "DELETE", `/api/lists/${listId}/follow`);
+  assert(r.status === 200 && r.json.data.list.followedByMe === false && r.json.data.list.followerCount === fcAfterFollow - 1, "unfollow decrements count");
+  // Seeded public list (maya "Design friends") is discoverable with followers
+  r = await req(jar, "GET", "/api/lists/discover?limit=50");
+  const seededPublic = r.json.data.lists.find((l) => l.name === "Design friends");
+  assert(seededPublic && seededPublic.isPublic === true && seededPublic.followerCount >= 2, "seeded public list in discover with followers", JSON.stringify(seededPublic ?? null));
+  // Unpublish: immediately hidden from non-owners + discover again
+  r = await req(jar, "PATCH", `/api/lists/${listId}`, { isPublic: false });
+  assert(r.status === 200 && r.json.data.list.isPublic === false, "unpublish list");
+  r = await req(mayaJar, "GET", `/api/lists/${listId}`);
+  assert(r.status === 404, "unpublished list 404 for non-owner", `got ${r.status}`);
+  r = await req(mayaJar, "GET", "/api/lists/discover?limit=50");
+  assert(!r.json.data.lists.some((l) => l.id === listId), "unpublished list leaves discover");
+
   r = await req(jar, "DELETE", `/api/lists/${listId}/members?userId=${mayaProfile.id}`);
   assert(r.status === 200 && r.json.data.list.memberCount === 0, "remove list member");
   r = await req(jar, "DELETE", `/api/lists/${listId}`);

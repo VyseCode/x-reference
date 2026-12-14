@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { registerSchema, loginSchema, createPostSchema, updateProfileSchema, createListSchema } from "../../src/lib/schemas";
+import { registerSchema, loginSchema, createPostSchema, updateProfileSchema, createListSchema, updateListSchema } from "../../src/lib/schemas";
 import { escapeRegex, extractHashtags, extractMentions, sanitizeQuery } from "../../src/lib/search";
 import { encodeCursor, decodeCursor, clampLimit } from "../../src/lib/pagination";
 import { formatCount, relativeTime } from "../../src/lib/serialize";
@@ -72,6 +72,25 @@ describe("createListSchema", () => {
   it("accepts valid, rejects >25 name", () => {
     assert.ok(createListSchema.parse({ name: "Design" }));
     assert.throws(() => createListSchema.parse({ name: "x".repeat(26) }));
+  });
+  it("accepts optional isPublic visibility (issue #11)", () => {
+    assert.equal(createListSchema.parse({ name: "Design", isPublic: true }).isPublic, true);
+    assert.equal(createListSchema.parse({ name: "Design" }).isPublic, undefined);
+    assert.throws(() => createListSchema.parse({ name: "Design", isPublic: "yes" }));
+    assert.throws(() => createListSchema.parse({ name: "Design", followerCount: 99 }));
+  });
+});
+
+describe("updateListSchema visibility (issue #11)", () => {
+  it("accepts visibility-only patch", () => {
+    assert.equal(updateListSchema.parse({ isPublic: false }).isPublic, false);
+    assert.equal(updateListSchema.parse({ isPublic: true }).isPublic, true);
+  });
+  it("rejects empty patch and locked counter fields", () => {
+    assert.throws(() => updateListSchema.parse({}));
+    assert.throws(() => updateListSchema.parse({ followerCount: 5 }));
+    assert.throws(() => updateListSchema.parse({ memberCount: 5 }));
+    assert.throws(() => updateListSchema.parse({ ownerId: "a".repeat(24) }));
   });
 });
 
