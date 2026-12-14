@@ -3,7 +3,7 @@ loadEnvLocal();
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { connectDB, dbName } from "../src/lib/db";
-import { Bookmark, ChirpList, Follow, Like, Notification, Post, Repost, User } from "../src/lib/models";
+import { Bookmark, ChirpList, Follow, Like, ListFollower, Notification, Post, Repost, User } from "../src/lib/models";
 import { extractHashtags, extractMentions } from "../src/lib/search";
 
 // Deterministic PRNG (mulberry32, seed 42)
@@ -351,19 +351,42 @@ async function main() {
     if (res.upsertedCount) notifCount++;
   }
 
-  // A demo list owned by Maya
+  // A demo list owned by Maya — public (issue #11) with two followers so
+  // discovery is demoable immediately. $set (not $setOnInsert) for the
+  // visibility/follower fields so re-seeding an older DB upgrades it.
   let listCreated = 0;
+  let listFollowerCreated = 0;
   if (mayaId) {
     const memberIds = ["sofia_reyes", "lena_photos", "zoe_astro", "aisha_codes"].map((u) => byUsername.get(u)).filter(Boolean);
     const res = await ChirpList.updateOne(
       { seedKey: "list-maya-design" },
-      { $setOnInsert: { seedKey: "list-maya-design", ownerId: mayaId, name: "Design friends", description: "Designers and illustrators I follow closely", memberIds, memberCount: memberIds.length } },
+      {
+        $set: { isPublic: true },
+        $setOnInsert: { seedKey: "list-maya-design", ownerId: mayaId, name: "Design friends", description: "Designers and illustrators I follow closely", memberIds, memberCount: memberIds.length },
+      },
       { upsert: true }
     );
     if (res.upsertedCount) listCreated++;
+    const listDoc = await ChirpList.findOne({ seedKey: "list-maya-design" }).select("_id").lean().exec();
+    if (listDoc) {
+      for (const follower of ["devpatel", "sofia_reyes"]) {
+        const followerId = byUsername.get(follower);
+        if (!followerId) continue;
+        const key = `listfollower-maya-design-${follower}`;
+        const fres = await ListFollower.updateOne(
+          { seedKey: key },
+          { $setOnInsert: { seedKey: key, listId: String(listDoc._id), userId: followerId } },
+          { upsert: true }
+        );
+        if (fres.upsertedCount) listFollowerCreated++;
+      }
+      // Recompute followerCount from actual rows (repair path)
+      const fc = await ListFollower.countDocuments({ listId: String(listDoc._id) });
+      await ChirpList.updateOne({ _id: String(listDoc._id) }, { $set: { followerCount: fc } });
+    }
   }
 
-  const [uC, pC, lC, rC, bC, fC, nC, listC] = await Promise.all([
+  const [uC, pC, lC, rC, bC, fC, nC, listC, listFollowerC] = await Promise.all([
     User.countDocuments({ seedKey: { $exists: true } }),
     Post.countDocuments({ seedKey: { $exists: true } }),
     Like.countDocuments({ seedKey: { $exists: true } }),
@@ -372,6 +395,7 @@ async function main() {
     Follow.countDocuments({ seedKey: { $exists: true } }),
     Notification.countDocuments({ seedKey: { $exists: true } }),
     ChirpList.countDocuments({ seedKey: { $exists: true } }),
+    ListFollower.countDocuments({ seedKey: { $exists: true } }),
   ]);
   console.log("Seed complete (idempotent upserts):");
   console.log(`  users:        ${uC} (new follows inserted this run: ${followCount})`);
@@ -381,7 +405,7 @@ async function main() {
   console.log(`  bookmarks:    ${bC} (new: ${bookmarkCount})`);
   console.log(`  follows:      ${fC}`);
   console.log(`  notifications:${nC} (new: ${notifCount})`);
-  console.log(`  lists:        ${listC} (new: ${listCreated})`);
+  console.log(`  lists:        ${listC} (new: ${listCreated}, new followers: ${listFollowerCreated}, total followers: ${listFollowerC})`);
   console.log(`Demo accounts (password ${DEMO_PASSWORD}): maya@chirp.example.test, dev@chirp.example.test, sofia@chirp.example.test`);
   await mongoose.disconnect();
 }
