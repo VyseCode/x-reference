@@ -54,6 +54,11 @@ export interface ChirpList {
   description: string;
   memberCount: number;
   members: ChirpUser[];
+  isPublic: boolean;
+  followerCount: number;
+  followedByMe: boolean;
+  isMine: boolean;
+  owner: ChirpUser | null;
   createdAt: string;
 }
 

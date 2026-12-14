@@ -614,13 +614,25 @@ export function EditProfileModal({ user, onClose, onSaved }: { user: ChirpUser; 
   );
 }
 
+function ListVisibilityBadge({ list }: { list: ChirpList }) {
+  return (
+    <span className={`ml-2 shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${list.isPublic ? "bg-accent/15 text-accent" : "bg-white/[0.08] text-text-secondary"}`}>
+      {list.isPublic ? "Public" : "Private"}
+    </span>
+  );
+}
+
 export function ListsView({ h, onOpen }: { h: Handlers; onOpen: (id: string) => void }) {
+  const [tab, setTab] = useState<"mine" | "discover">("mine");
   const [lists, setLists] = useState<ChirpList[]>([]);
+  const [discover, setDiscover] = useState<ChirpList[]>([]);
+  const [discoverCursor, setDiscoverCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [isPublic, setIsPublic] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -635,14 +647,28 @@ export function ListsView({ h, onOpen }: { h: Handlers; onOpen: (id: string) => 
     }
   }, []);
 
+  const loadDiscover = useCallback(async (cursor?: string) => {
+    try {
+      const qs = new URLSearchParams({ limit: "20" });
+      if (cursor) qs.set("cursor", cursor);
+      const { data, meta } = await api.get<{ lists: ChirpList[] }>(`/api/lists/discover?${qs}`);
+      setDiscover((prev) => (cursor ? [...prev, ...data.lists] : data.lists));
+      setDiscoverCursor(meta?.nextCursor ?? null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load discover");
+    }
+  }, []);
+
   useEffect(() => { const id = setTimeout(() => { void load(); }, 0); return () => clearTimeout(id); }, [load]);
+  useEffect(() => { if (tab !== "discover") return; const id = setTimeout(() => { void loadDiscover(); }, 0); return () => clearTimeout(id); }, [tab, loadDiscover]);
 
   async function create() {
     try {
-      await api.post("/api/lists", { name: name.trim(), description: description.trim() || undefined });
+      await api.post("/api/lists", { name: name.trim(), description: description.trim() || undefined, isPublic });
       setCreateOpen(false);
       setName("");
       setDescription("");
+      setIsPublic(false);
       h.toast("List created.");
       void load();
     } catch (e) {
@@ -650,29 +676,93 @@ export function ListsView({ h, onOpen }: { h: Handlers; onOpen: (id: string) => 
     }
   }
 
+  async function toggleFollowList(list: ChirpList) {
+    try {
+      if (list.followedByMe) {
+        const { data } = await api.delete<{ list: ChirpList }>(`/api/lists/${list.id}/follow`);
+        setDiscover((prev) => prev.map((l) => (l.id === list.id ? data.list : l)));
+        h.toast(`Unfollowed "${list.name}".`);
+      } else {
+        const { data } = await api.post<{ list: ChirpList }>(`/api/lists/${list.id}/follow`);
+        setDiscover((prev) => prev.map((l) => (l.id === list.id ? data.list : l)));
+        h.toast(`Following "${list.name}".`);
+      }
+    } catch (e) {
+      h.toast(e instanceof Error ? e.message : "Failed");
+    }
+  }
+
   return (
     <div>
       <HeaderBar title="Lists" subtitle={`@${h.me.username}`} />
-      <div className="border-b border-border-subtle px-4 py-3">
-        <Button onClick={() => setCreateOpen(true)}>Create a new list</Button>
-      </div>
-      {loading ? <div className="flex flex-col gap-3 p-4"><Skeleton className="h-16 w-full rounded-2xl" /></div>
-        : error ? <p className="px-4 py-8 text-center text-text-secondary">{error}</p>
-        : lists.length === 0 ? <EmptyState title="You haven't created any Lists yet" body="Lists let you organize accounts into groups and see only their posts in one timeline." action={<Button onClick={() => setCreateOpen(true)}>Create your first List</Button>} />
-        : lists.map((l) => (
-          <button key={l.id} className="flex w-full items-center gap-3 border-b border-border-subtle px-4 py-3 text-left hover:bg-white/[0.03] cursor-pointer" onClick={() => onOpen(l.id)}>
-            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent/20 text-accent"><ListIcon size={22} /></span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-bold">{l.name}</span>
-              <span className="block truncate text-sm text-text-secondary">{l.description || `${l.memberCount} members`} · @{h.me.username}</span>
-            </span>
+      <div className="flex border-b border-border-subtle" role="tablist" aria-label="Lists">
+        {(["mine", "discover"] as const).map((t) => (
+          <button
+            key={t}
+            role="tab"
+            aria-selected={tab === t}
+            onClick={() => setTab(t)}
+            className="relative flex-1 py-4 text-[15px] cursor-pointer hover:bg-white/[0.03]"
+          >
+            <span className={tab === t ? "font-bold text-text-primary" : "text-text-secondary"}>{t === "mine" ? "Your lists" : "Discover"}</span>
+            {tab === t ? <span className="absolute bottom-0 left-1/2 h-1 w-12 -translate-x-1/2 rounded-full bg-accent" /> : null}
           </button>
         ))}
+      </div>
+      {tab === "mine" ? (
+        <>
+          <div className="border-b border-border-subtle px-4 py-3">
+            <Button onClick={() => setCreateOpen(true)}>Create a new list</Button>
+          </div>
+          {loading ? <div className="flex flex-col gap-3 p-4"><Skeleton className="h-16 w-full rounded-2xl" /></div>
+            : error ? <p className="px-4 py-8 text-center text-text-secondary">{error}</p>
+            : lists.length === 0 ? <EmptyState title="You haven't created any Lists yet" body="Lists let you organize accounts into groups and see only their posts in one timeline." action={<Button onClick={() => setCreateOpen(true)}>Create your first List</Button>} />
+            : lists.map((l) => (
+              <button key={l.id} className="flex w-full items-center gap-3 border-b border-border-subtle px-4 py-3 text-left hover:bg-white/[0.03] cursor-pointer" onClick={() => onOpen(l.id)}>
+                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent/20 text-accent"><ListIcon size={22} /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center truncate font-bold">{l.name}<ListVisibilityBadge list={l} /></span>
+                  <span className="block truncate text-sm text-text-secondary">{l.description || `${l.memberCount} members`} · @{h.me.username}{l.isPublic ? ` · ${formatCount(l.followerCount)} followers` : ""}</span>
+                </span>
+              </button>
+            ))}
+        </>
+      ) : (
+        <>
+          {error ? <p className="px-4 py-8 text-center text-text-secondary">{error}</p>
+            : discover.length === 0 ? <EmptyState title="No public lists yet" body="When people make their lists public, they'll show up here to follow." />
+            : discover.map((l) => (
+              <div key={l.id} className="flex w-full items-center gap-3 border-b border-border-subtle px-4 py-3 hover:bg-white/[0.03]">
+                <button className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer" onClick={() => onOpen(l.id)}>
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-accent/20 text-accent"><ListIcon size={22} /></span>
+                  <span className="min-w-0">
+                    <span className="flex items-center truncate font-bold">{l.name}<ListVisibilityBadge list={l} /></span>
+                    <span className="block truncate text-sm text-text-secondary">{l.description || `${l.memberCount} members`} · @{l.owner?.username ?? "unknown"} · {formatCount(l.followerCount)} followers</span>
+                  </span>
+                </button>
+                {!l.isMine ? (
+                  <Button size="sm" variant={l.followedByMe ? "ghost" : "secondary"} onClick={() => void toggleFollowList(l)} aria-pressed={l.followedByMe}>
+                    {l.followedByMe ? "Following" : "Follow"}
+                  </Button>
+                ) : null}
+              </div>
+            ))}
+          {discoverCursor ? (
+            <div className="py-4 text-center">
+              <Button variant="ghost" onClick={() => void loadDiscover(discoverCursor)}>Show more</Button>
+            </div>
+          ) : null}
+        </>
+      )}
       {createOpen ? (
         <Modal title="Create a new List" onClose={() => setCreateOpen(false)}>
           <div className="flex flex-col gap-4 px-4 pb-6">
             <Input label="List name" value={name} onChange={(e) => setName(e.target.value)} maxLength={25} />
             <Input label="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={100} />
+            <label className="flex items-center justify-between text-[15px]">
+              <span>Make this list public<span className="block text-sm text-text-secondary">Anyone signed in can discover, follow, and view it.</span></span>
+              <Switch checked={isPublic} onChange={setIsPublic} label="Make this list public" />
+            </label>
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button>
               <Button onClick={create} disabled={!name.trim()}>Create</Button>
@@ -692,6 +782,10 @@ export function ListDetailView({ h, listId, onBack }: { h: Handlers; listId: str
   const [error, setError] = useState("");
   const [memberInput, setMemberInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editIsPublic, setEditIsPublic] = useState(false);
 
   const load = useCallback(async (cur?: string) => {
     setLoading(true);
@@ -750,30 +844,102 @@ export function ListDetailView({ h, listId, onBack }: { h: Handlers; listId: str
     }
   }
 
+  async function toggleFollowThisList() {
+    if (!list) return;
+    try {
+      const { data } = list.followedByMe
+        ? await api.delete<{ list: ChirpList }>(`/api/lists/${listId}/follow`)
+        : await api.post<{ list: ChirpList }>(`/api/lists/${listId}/follow`);
+      setList(data.list);
+      h.toast(list.followedByMe ? `Unfollowed "${list.name}".` : `Following "${list.name}".`);
+    } catch (e) {
+      h.toast(e instanceof Error ? e.message : "Failed");
+    }
+  }
+
+  function openEdit() {
+    if (!list) return;
+    setEditName(list.name);
+    setEditDescription(list.description);
+    setEditIsPublic(list.isPublic);
+    setEditOpen(true);
+  }
+
+  async function saveEdit() {
+    try {
+      const { data } = await api.patch<{ list: ChirpList }>(`/api/lists/${listId}`, {
+        name: editName.trim(),
+        description: editDescription.trim(),
+        isPublic: editIsPublic,
+      });
+      setList(data.list);
+      setEditOpen(false);
+      h.toast("List updated.");
+    } catch (e) {
+      h.toast(e instanceof Error ? e.message : "Failed to update list");
+    }
+  }
+
   return (
     <div>
-      <HeaderBar title={list?.name ?? "List"} subtitle={list ? `${list.memberCount} members` : undefined} onBack={onBack} />
+      <HeaderBar
+        title={list?.name ?? "List"}
+        subtitle={list ? `${list.memberCount} members · ${formatCount(list.followerCount)} followers${list.owner ? ` · @${list.owner.username}` : ""}` : undefined}
+        onBack={onBack}
+      />
       {loading && !list ? <PostSkeleton /> : error ? <EmptyState title="List not found" body={error} action={<Button onClick={onBack}>Go back</Button>} /> : list ? (
         <>
           <div className="border-b border-border-subtle px-4 py-4">
-            {list.description ? <p className="text-[15px]">{list.description}</p> : null}
+            <div className="flex items-center gap-2">
+              <ListVisibilityBadge list={list} />
+              {list.isMine ? (
+                <Button size="sm" variant="ghost" onClick={openEdit}>Edit list</Button>
+              ) : (
+                <Button size="sm" variant={list.followedByMe ? "ghost" : "secondary"} onClick={() => void toggleFollowThisList()} aria-pressed={list.followedByMe}>
+                  {list.followedByMe ? "Following" : "Follow"}
+                </Button>
+              )}
+            </div>
+            {list.description ? <p className="mt-2 text-[15px]">{list.description}</p> : null}
             <div className="mt-3 flex flex-wrap gap-2">
               {list.members.map((m) => (
                 <span key={m.id} className="flex items-center gap-2 rounded-full border border-border-subtle py-1 pl-1 pr-2 text-sm">
                   <Avatar name={m.displayName} color={m.avatarColor} size={24} />
                   @{m.username}
-                  <button aria-label={`Remove @${m.username}`} className="text-text-secondary hover:text-danger cursor-pointer" onClick={() => removeMember(m.id, m.username)}>×</button>
+                  {list.isMine ? (
+                    <button aria-label={`Remove @${m.username}`} className="text-text-secondary hover:text-danger cursor-pointer" onClick={() => removeMember(m.id, m.username)}>×</button>
+                  ) : null}
                 </span>
               ))}
-              {list.members.length === 0 ? <span className="text-sm text-text-secondary">No members yet — add people below.</span> : null}
+              {list.members.length === 0 ? <span className="text-sm text-text-secondary">No members yet{list.isMine ? " — add people below" : ""}.</span> : null}
             </div>
-            <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); void addMember(); }}>
-              <label className="sr-only" htmlFor="list-member">Add member by username</label>
-              <input id="list-member" value={memberInput} onChange={(e) => setMemberInput(e.target.value)} placeholder="Add by @username" className="flex-1 rounded-full border border-border-subtle bg-transparent px-4 py-2 text-[15px] focus:border-accent focus:outline-none" />
-              <Button type="submit" size="sm" disabled={busy || !memberInput.trim()}>{busy ? <Spinner size={14} /> : "Add"}</Button>
-            </form>
-            <button className="mt-3 text-sm font-bold text-danger hover:underline cursor-pointer" onClick={deleteThisList}>Delete this List</button>
+            {list.isMine ? (
+              <>
+                <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); void addMember(); }}>
+                  <label className="sr-only" htmlFor="list-member">Add member by username</label>
+                  <input id="list-member" value={memberInput} onChange={(e) => setMemberInput(e.target.value)} placeholder="Add by @username" className="flex-1 rounded-full border border-border-subtle bg-transparent px-4 py-2 text-[15px] focus:border-accent focus:outline-none" />
+                  <Button type="submit" size="sm" disabled={busy || !memberInput.trim()}>{busy ? <Spinner size={14} /> : "Add"}</Button>
+                </form>
+                <button className="mt-3 text-sm font-bold text-danger hover:underline cursor-pointer" onClick={deleteThisList}>Delete this List</button>
+              </>
+            ) : null}
           </div>
+          {editOpen ? (
+            <Modal title="Edit list" onClose={() => setEditOpen(false)}>
+              <div className="flex flex-col gap-4 px-4 pb-6">
+                <Input label="List name" value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={25} />
+                <Input label="Description (optional)" value={editDescription} onChange={(e) => setEditDescription(e.target.value)} maxLength={100} />
+                <label className="flex items-center justify-between text-[15px]">
+                  <span>Make this list public<span className="block text-sm text-text-secondary">Anyone signed in can discover, follow, and view it.</span></span>
+                  <Switch checked={editIsPublic} onChange={setEditIsPublic} label="Make this list public" />
+                </label>
+                <div className="flex justify-end gap-2">
+                  <Button variant="ghost" onClick={() => setEditOpen(false)}>Cancel</Button>
+                  <Button onClick={saveEdit} disabled={!editName.trim()}>Save</Button>
+                </div>
+              </div>
+            </Modal>
+          ) : null}
           {posts.length === 0 ? <EmptyState title="No posts from this List yet" body="Posts by list members will appear here." /> : posts.map((p) => <PostCard key={p.id} post={p} meId={h.me.id} onOpenThread={h.onThread} onUser={h.onUser} onTag={h.onTag} onLike={h.onLike} onRepost={h.onRepost} onBookmark={h.onBookmark} onDelete={h.onDelete} onQuote={h.onQuote} onReply={h.onReply} />)}
           {cursor ? <div className="py-4 text-center"><Button variant="ghost" onClick={() => void load(cursor)} disabled={loading}>Show more</Button></div> : null}
         </>
