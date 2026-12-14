@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import type { ChirpPost } from "./types";
+import { api } from "./api";
+import type { ChirpPoll, ChirpPost } from "./types";
 import { Avatar } from "./ui";
 import {
   BookmarkFilledIcon, BookmarkIcon, HeartFilledIcon, HeartIcon, MoreHorizIcon, ReplyIcon, RepostIcon, TrashIcon, VerifiedIcon, ViewsIcon,
@@ -66,10 +67,86 @@ interface Props {
   compact?: boolean;
 }
 
+function pollEndsLabel(endsAt: string): string {
+  const ms = new Date(endsAt).getTime() - Date.now();
+  if (ms <= 0) return "Poll ended";
+  const min = Math.floor(ms / 60_000);
+  if (min < 60) return `${min}m left`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h left`;
+  return `${Math.floor(hr / 24)}d left`;
+}
+
+function PollBlock({ post, onVoted }: { post: ChirpPost; onVoted: (poll: ChirpPoll) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const poll = post.poll;
+  if (!poll) return null;
+  const showResults = poll.myVote !== null || poll.expired;
+
+  async function vote(optionIndex: number) {
+    if (busy || showResults) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { data } = await api.post<{ poll: ChirpPoll }>(`/api/posts/${post.id}/poll/vote`, { optionIndex });
+      onVoted(data.poll);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to vote");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-3" onClick={(e) => e.stopPropagation()} aria-label="Poll">
+      <div className="flex flex-col gap-2">
+        {poll.options.map((opt, i) => {
+          if (!showResults) {
+            return (
+              <button
+                key={i}
+                type="button"
+                disabled={busy}
+                aria-label={`Vote for ${opt.label}`}
+                className="w-full rounded-full border border-accent px-4 py-1.5 text-left text-[15px] font-bold text-accent transition-colors hover:bg-accent/10 disabled:opacity-60 cursor-pointer"
+                onClick={() => void vote(i)}
+              >
+                {opt.label}
+              </button>
+            );
+          }
+          const mine = poll.myVote === i;
+          return (
+            <div key={i} className="relative overflow-hidden rounded-lg border border-border-subtle" aria-label={`${opt.label}: ${opt.percent}%`}>
+              <div
+                className={`absolute inset-y-0 left-0 ${mine ? "bg-accent/40" : "bg-white/[0.08]"}`}
+                style={{ width: `${opt.percent}%` }}
+              />
+              <div className="relative flex items-center justify-between px-3 py-1.5 text-[15px]">
+                <span className={mine ? "font-bold text-text-primary" : "text-text-primary"}>
+                  {opt.label}{mine ? " ✓" : ""}
+                </span>
+                <span className="font-bold text-text-primary">{opt.percent}%</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-2 text-sm text-text-secondary">
+        {formatCount(poll.totalVotes)} vote{poll.totalVotes === 1 ? "" : "s"} · {pollEndsLabel(poll.endsAt)}
+      </p>
+      {error ? <p role="alert" className="mt-1 text-sm text-danger">{error}</p> : null}
+    </div>
+  );
+}
+
 export function PostCard({ post, meId, onOpenThread, onUser, onTag, onLike, onRepost, onBookmark, onDelete, onQuote, onReply, compact }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pollOverride, setPollOverride] = useState<ChirpPoll | null>(null);
   const isMine = post.author.id === meId;
   const hue = post.mediaHue ?? 200;
+  const shownPost: ChirpPost = pollOverride ? { ...post, poll: pollOverride } : post;
 
   return (
     <article
@@ -139,6 +216,8 @@ export function PostCard({ post, meId, onOpenThread, onUser, onTag, onLike, onRe
         <p className="whitespace-pre-wrap break-words text-[15px] leading-normal text-text-primary">
           {renderContent(post.content, onUser, onTag)}
         </p>
+
+        {shownPost.poll ? <PollBlock post={shownPost} onVoted={setPollOverride} /> : null}
 
         {post.mediaKind === "gradient" ? (
           <div

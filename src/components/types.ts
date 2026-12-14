@@ -20,6 +20,20 @@ export interface ChirpUser {
   createdAt: string;
 }
 
+export interface ChirpPollOption {
+  label: string;
+  votes: number;
+  percent: number;
+}
+
+export interface ChirpPoll {
+  options: ChirpPollOption[];
+  endsAt: string;
+  expired: boolean;
+  totalVotes: number;
+  myVote: number | null;
+}
+
 export interface ChirpPost {
   id: string;
   content: string;
@@ -36,6 +50,7 @@ export interface ChirpPost {
   likedByMe: boolean;
   repostedByMe: boolean;
   bookmarkedByMe: boolean;
+  poll: ChirpPoll | null;
   createdAt: string;
 }
 

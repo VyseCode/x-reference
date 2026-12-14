@@ -184,6 +184,39 @@ async function main() {
   assert(r.status === 201 && r.json?.data?.post?.quotePost?.id === postId, "quote post embeds original", `got ${r.status} ${r.text.slice(0,200)}`);
   const quoteId = r.json?.data?.post?.id;
 
+  // Polls (issue #1): create -> vote -> idempotent re-vote -> invalid payloads
+  r = await req(jar, "POST", "/api/posts", { content: `Smoke poll ${suffix}`, poll: { options: ["Alpha", "Beta"], duration: "1d" } });
+  assert(r.status === 201, "create poll post 201", `got ${r.status} ${r.text.slice(0, 200)}`);
+  const pollPostId = r.json?.data?.post?.id;
+  assert(r.json?.data?.post?.poll?.options?.length === 2, "poll hydrated on create");
+  assert(r.json?.data?.post?.poll?.myVote === null, "poll myVote null before voting");
+  assert(r.json?.data?.post?.poll?.expired === false, "poll not expired");
+  r = await req(jar, "POST", `/api/posts/${pollPostId}/poll/vote`, { optionIndex: 1 });
+  assert(r.status === 200 && r.json?.data?.poll?.myVote === 1, "vote recorded", `got ${r.status} ${r.text.slice(0, 200)}`);
+  assert(r.json?.data?.poll?.totalVotes === 1 && r.json.data.poll.options[1].percent === 100, "vote counts + percent");
+  r = await req(jar, "POST", `/api/posts/${pollPostId}/poll/vote`, { optionIndex: 0 });
+  assert(r.status === 200 && r.json?.data?.poll?.myVote === 1 && r.json.data.poll.totalVotes === 1, "second vote idempotent (keeps first choice)");
+  r = await req(jar, "POST", `/api/posts/${pollPostId}/poll/vote`, { optionIndex: 9 });
+  assert(r.status === 400, "out-of-range vote 400", `got ${r.status}`);
+  r = await req(jar, "POST", "/api/posts", { content: "bad poll", poll: { options: ["Only"], duration: "1d" } });
+  assert(r.status === 400, "single-option poll 400", `got ${r.status}`);
+  r = await req(jar, "POST", "/api/posts", { content: "bad poll", replyToId: postId, poll: { options: ["A", "B"], duration: "1d" } });
+  assert(r.status === 400, "poll on reply 400", `got ${r.status}`);
+  r = await req(jar, "POST", `/api/posts/${postId}/poll/vote`, { optionIndex: 0 });
+  assert(r.status === 404, "vote on non-poll post 404", `got ${r.status}`);
+  r = await req(null, "POST", `/api/posts/${pollPostId}/poll/vote`, { optionIndex: 0 });
+  assert(r.status === 401, "unauthenticated vote 401", `got ${r.status}`);
+  // Seeded expired poll (sam_builds) rejects votes and shows final results
+  r = await req(jar, "GET", "/api/search?q=Settled%20a%20debate&type=posts");
+  const expiredPoll = r.json?.data?.posts?.find((p) => p.poll);
+  assert(expiredPoll?.poll?.expired === true, "seeded expired poll shows expired=true", JSON.stringify(r.json?.data?.posts?.[0]?.poll ?? null));
+  if (expiredPoll) {
+    r = await req(jar, "POST", `/api/posts/${expiredPoll.id}/poll/vote`, { optionIndex: 0 });
+    assert(r.status === 400, "vote after expiry 400", `got ${r.status}`);
+  }
+  r = await req(jar, "DELETE", `/api/posts/${pollPostId}`);
+  assert(r.status === 200, "delete poll post 200 (votes cascade)");
+
   // Nonexistent post -> 404
   r = await req(jar, "GET", "/api/posts/aaaaaaaaaaaaaaaaaaaaaaaa");
   assert(r.status === 404, "nonexistent post 404", `got ${r.status}`);

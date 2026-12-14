@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
-import { Bookmark, Like, Post, Repost, User } from "../models";
-import { publicUser, type PublicPost, type PublicUser } from "../serialize";
+import { Bookmark, Like, PollVote, Post, Repost, User } from "../models";
+import { publicUser, type PublicPoll, type PublicPost, type PublicUser } from "../serialize";
 
 type LeanPost = {
   _id: mongoose.Types.ObjectId | string;
@@ -15,10 +15,11 @@ type LeanPost = {
   likeCount?: number;
   repostCount?: number;
   viewCount?: number;
+  poll?: { options?: string[]; endsAt?: Date } | null;
   createdAt?: Date;
 };
 
-const POST_SELECT = "_id authorId content replyToId quotePostId hashtags mediaKind mediaHue replyCount likeCount repostCount viewCount createdAt";
+const POST_SELECT = "_id authorId content replyToId quotePostId hashtags mediaKind mediaHue replyCount likeCount repostCount viewCount poll createdAt";
 const USER_SELECT =
   "_id username discriminator displayName bio location website avatarColor bannerColor verified followerCount followingCount postCount density notifyLikes notifyReposts notifyFollows notifyReplies createdAt";
 
@@ -61,6 +62,45 @@ export async function hydratePosts(posts: LeanPost[], viewerId: string | null): 
     bookmarked = new Set(bookmarks.map((b) => String(b.postId)));
   }
 
+  // Polls (issue #1): one batched aggregation for every poll post in the
+  // page (top-level + quoted), plus the viewer's own votes — no N+1.
+  const pollPostIds = [...new Set([...posts, ...quoteMap.values()].filter((p) => p.poll?.options?.length).map((p) => String(p._id)))];
+  const pollCounts = new Map<string, number[]>();
+  const myPollVotes = new Map<string, number>();
+  if (pollPostIds.length > 0) {
+    const agg = await PollVote.aggregate<{ _id: { postId: mongoose.Types.ObjectId; optionIndex: number }; count: number }>([
+      { $match: { postId: { $in: pollPostIds.map((id) => new mongoose.Types.ObjectId(id)) } } },
+      { $group: { _id: { postId: "$postId", optionIndex: "$optionIndex" }, count: { $sum: 1 } } },
+    ]);
+    for (const row of agg) {
+      const pid = String(row._id.postId);
+      const arr = pollCounts.get(pid) ?? [];
+      arr[row._id.optionIndex] = row.count;
+      pollCounts.set(pid, arr);
+    }
+    if (viewerId) {
+      const mine = await PollVote.find({ userId: viewerId, postId: { $in: pollPostIds } }).select("postId optionIndex").lean().exec();
+      for (const v of mine) myPollVotes.set(String(v.postId), v.optionIndex);
+    }
+  }
+
+  const toPoll = (p: LeanPost): PublicPoll | null => {
+    if (!p.poll?.options?.length || !p.poll.endsAt) return null;
+    const counts = pollCounts.get(String(p._id)) ?? [];
+    const totalVotes = counts.reduce((a, b) => a + (b ?? 0), 0);
+    const endsAt = new Date(p.poll.endsAt);
+    return {
+      options: p.poll.options.map((label, i) => {
+        const votes = counts[i] ?? 0;
+        return { label, votes, percent: totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0 };
+      }),
+      endsAt: endsAt.toISOString(),
+      expired: endsAt.getTime() <= Date.now(),
+      totalVotes,
+      myVote: myPollVotes.get(String(p._id)) ?? null,
+    };
+  };
+
   const fallbackAuthor = (id: string): PublicUser => ({
     id,
     username: "unknown",
@@ -101,6 +141,7 @@ export async function hydratePosts(posts: LeanPost[], viewerId: string | null): 
       likedByMe: liked.has(String(p._id)),
       repostedByMe: reposted.has(String(p._id)),
       bookmarkedByMe: bookmarked.has(String(p._id)),
+      poll: toPoll(p),
       createdAt: p.createdAt ? new Date(p.createdAt).toISOString() : new Date(0).toISOString(),
     };
   };

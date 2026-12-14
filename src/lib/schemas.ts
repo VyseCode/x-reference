@@ -23,6 +23,29 @@ export const loginSchema = z
   })
   .strict();
 
+export const POLL_DURATIONS = {
+  "5m": 5 * 60_000,
+  "1h": 60 * 60_000,
+  "6h": 6 * 60 * 60_000,
+  "1d": 24 * 60 * 60_000,
+  "1w": 7 * 24 * 60 * 60_000,
+} as const;
+export type PollDurationKey = keyof typeof POLL_DURATIONS;
+
+export const pollInputSchema = z
+  .object({
+    options: z
+      .array(z.string().trim().min(1).max(25))
+      .min(2, "A poll needs at least 2 options")
+      .max(4, "A poll allows at most 4 options"),
+    duration: z.enum(["5m", "1h", "6h", "1d", "1w"]),
+  })
+  .strict()
+  .refine((v) => new Set(v.options.map((o) => o.toLowerCase())).size === v.options.length, {
+    message: "Poll options must be unique",
+    path: ["options"],
+  });
+
 export const createPostSchema = z
   .object({
     content: z.string().trim().min(1).max(280),
@@ -30,10 +53,14 @@ export const createPostSchema = z
     quotePostId: objectId.optional(),
     mediaKind: z.enum(["none", "gradient"]).optional(),
     mediaHue: z.number().int().min(0).max(360).optional(),
+    poll: pollInputSchema.optional(),
     clientMutationId: z.string().max(64).optional(),
   })
   .strict()
-  .refine((v) => !(v.replyToId && v.quotePostId), { message: "A post cannot be both a reply and a quote" });
+  .refine((v) => !(v.replyToId && v.quotePostId), { message: "A post cannot be both a reply and a quote" })
+  .refine((v) => !(v.poll && (v.replyToId || v.quotePostId)), { message: "Polls are only allowed on top-level posts" });
+
+export const pollVoteSchema = z.object({ optionIndex: z.number().int().min(0).max(3) }).strict();
 
 export const updateProfileSchema = z
   .object({

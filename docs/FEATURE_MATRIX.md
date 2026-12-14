@@ -49,5 +49,6 @@ Fictional X-inspired microblogging clone. Every row is a contract verified end-t
 | 43 | Character counter | User | 280 ring turns amber/red near limit, Post disabled when empty/over | — | Composer | — | 3 |
 | 44 | Unread badge | User | Bell shows unread count, clears on visit | `GET /api/notifications` meta.unreadCount | Left nav | — | 2 |
 | 45 | Demo quick-login | Guest | One-click demo account buttons on auth screen | login API | Auth screen | — | 3 |
+| 46 | Polls | User | Composer poll button → 2–4 choices + duration → Post; tap an option to vote once; results (percent + total) show after voting or expiry | `POST /api/posts` (`poll`), `POST /api/posts/:id/poll/vote`, `PollVote` unique `{postId,userId}` | Composer poll editor + PostCard poll block | 1 or 5 options, dupes, >25 chars → 400; poll on reply/quote → 400; second vote idempotent (keeps first); vote after `endsAt` → 400; deleting a poll post cascades votes; counts aggregated in one batched pass (no N+1) | 1 |
 
 Tier 0/1 complete = shippable. Tier 2/3 rows above are implemented unless marked deferred in README limitations.
