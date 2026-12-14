@@ -73,6 +73,7 @@ export const createListSchema = z
   .object({
     name: z.string().trim().min(1).max(25),
     description: z.string().trim().max(100).optional(),
+    isPublic: z.boolean().optional(),
   })
   .strict();
 
@@ -80,6 +81,7 @@ export const updateListSchema = z
   .object({
     name: z.string().trim().min(1).max(25).optional(),
     description: z.string().trim().max(100).optional(),
+    isPublic: z.boolean().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: "At least one field is required" });

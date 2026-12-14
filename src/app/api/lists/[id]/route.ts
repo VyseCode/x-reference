@@ -13,7 +13,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     if (url.searchParams.get("posts") === "1") {
       const limit = clampLimit(url.searchParams.get("limit"), 20);
       const cursor = url.searchParams.get("cursor") ?? undefined;
-      const result = await getListPosts(id, user.id, user.id, cursor, limit);
+      const result = await getListPosts(id, user.id, cursor, limit);
       return ok({ posts: result.posts }, 200, { nextCursor: result.nextCursor });
     }
     const list = await getList(id, user.id);
