@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { registerSchema, loginSchema, createPostSchema, updateProfileSchema, createListSchema } from "../../src/lib/schemas";
+import { registerSchema, loginSchema, createPostSchema, updateProfileSchema, createListSchema, pollInputSchema, pollVoteSchema, POLL_DURATIONS } from "../../src/lib/schemas";
 import { escapeRegex, extractHashtags, extractMentions, sanitizeQuery } from "../../src/lib/search";
 import { encodeCursor, decodeCursor, clampLimit } from "../../src/lib/pagination";
 import { formatCount, relativeTime } from "../../src/lib/serialize";
@@ -47,6 +47,43 @@ describe("createPostSchema", () => {
   });
   it("rejects invalid ids", () => {
     assert.throws(() => createPostSchema.parse({ content: "hi", replyToId: "nope" }));
+  });
+});
+
+describe("poll schemas (issue #1)", () => {
+  it("accepts 2-4 options with a valid duration", () => {
+    assert.ok(pollInputSchema.parse({ options: ["Yes", "No"], duration: "1d" }));
+    assert.ok(pollInputSchema.parse({ options: ["A", "B", "C", "D"], duration: "5m" }));
+    assert.ok(createPostSchema.parse({ content: "Vote!", poll: { options: ["Yes", "No"], duration: "1h" } }));
+  });
+  it("rejects 1 option, 5 options, empty and >25-char options", () => {
+    assert.throws(() => pollInputSchema.parse({ options: ["Only"], duration: "1d" }));
+    assert.throws(() => pollInputSchema.parse({ options: ["A", "B", "C", "D", "E"], duration: "1d" }));
+    assert.throws(() => pollInputSchema.parse({ options: ["A", "  "], duration: "1d" }));
+    assert.throws(() => pollInputSchema.parse({ options: ["A", "x".repeat(26)], duration: "1d" }));
+  });
+  it("rejects duplicate options (case-insensitive) and bad durations", () => {
+    assert.throws(() => pollInputSchema.parse({ options: ["Yes", "yes"], duration: "1d" }));
+    assert.throws(() => pollInputSchema.parse({ options: ["A", "B"], duration: "3d" }));
+    assert.throws(() => pollInputSchema.parse({ options: ["A", "B"], duration: "1d", extra: 1 }));
+  });
+  it("rejects polls on replies and quotes", () => {
+    const id = "a".repeat(24);
+    const poll = { options: ["A", "B"], duration: "1d" as const };
+    assert.throws(() => createPostSchema.parse({ content: "hi", replyToId: id, poll }));
+    assert.throws(() => createPostSchema.parse({ content: "hi", quotePostId: id, poll }));
+  });
+  it("pollVoteSchema bounds optionIndex to 0..3 integers", () => {
+    assert.ok(pollVoteSchema.parse({ optionIndex: 0 }));
+    assert.ok(pollVoteSchema.parse({ optionIndex: 3 }));
+    assert.throws(() => pollVoteSchema.parse({ optionIndex: -1 }));
+    assert.throws(() => pollVoteSchema.parse({ optionIndex: 4 }));
+    assert.throws(() => pollVoteSchema.parse({ optionIndex: 1.5 }));
+    assert.throws(() => pollVoteSchema.parse({ optionIndex: 1, postId: "x" }));
+  });
+  it("POLL_DURATIONS are positive and ordered", () => {
+    assert.equal(POLL_DURATIONS["5m"], 5 * 60_000);
+    assert.ok(POLL_DURATIONS["1w"] > POLL_DURATIONS["1d"]);
   });
 });
 

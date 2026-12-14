@@ -3,7 +3,7 @@ loadEnvLocal();
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { connectDB, dbName } from "../src/lib/db";
-import { Bookmark, ChirpList, Follow, Like, Notification, Post, Repost, User } from "../src/lib/models";
+import { Bookmark, ChirpList, Follow, Like, Notification, PollVote, Post, Repost, User } from "../src/lib/models";
 import { extractHashtags, extractMentions } from "../src/lib/search";
 
 // Deterministic PRNG (mulberry32, seed 42)
@@ -351,6 +351,69 @@ async function main() {
     if (res.upsertedCount) notifCount++;
   }
 
+  // Polls (issue #1): one live poll + one expired poll, with seeded votes.
+  // Idempotent via seedKey upserts; vote counts are recomputed below.
+  let pollCreated = 0;
+  const pollSpecs: { seedKey: string; author: string; content: string; options: string[]; endsInHours: number; hoursAgo: number; votes: [string, number][] }[] = [
+    {
+      seedKey: "post-poll-grace",
+      author: "grace_learns",
+      content: "Friday puzzle poll: which shortcut actually saves you the most time each week? #productivity",
+      options: ["Keyboard shortcuts", "Templates", "Automation", "Saying no"],
+      endsInHours: 20,
+      hoursAgo: 4,
+      votes: [["maya_builds", 0], ["devpatel", 0], ["sofia_reyes", 1], ["sam_builds", 3], ["priya_data", 0], ["aisha_codes", 2]],
+    },
+    {
+      seedKey: "post-poll-sam",
+      author: "sam_builds",
+      content: "Settled a debate with my co-founder: what's the best day to ship? Polling the timeline. #buildinpublic",
+      options: ["Monday", "Wednesday", "Friday"],
+      endsInHours: -26,
+      hoursAgo: 50,
+      votes: [["maya_builds", 1], ["devpatel", 1], ["grace_learns", 2], ["zoe_astro", 1], ["marcuswrites", 0]],
+    },
+  ];
+  for (const spec of pollSpecs) {
+    const authorId = byUsername.get(spec.author);
+    if (!authorId) continue;
+    const createdAt = new Date(now - spec.hoursAgo * 3600_000);
+    const endsAt = new Date(createdAt.getTime() + (spec.hoursAgo + spec.endsInHours) * 3600_000);
+    const res = await Post.updateOne(
+      { seedKey: spec.seedKey },
+      {
+        $setOnInsert: {
+          seedKey: spec.seedKey,
+          authorId,
+          content: spec.content,
+          replyToId: null,
+          quotePostId: null,
+          hashtags: extractHashtags(spec.content),
+          mentions: extractMentions(spec.content),
+          mediaKind: "none",
+          mediaHue: 200,
+          poll: { options: spec.options, endsAt },
+          createdAt,
+        },
+      },
+      { upsert: true }
+    );
+    if (res.upsertedCount) pollCreated++;
+    const doc = await Post.findOne({ seedKey: spec.seedKey }).select("_id").lean().exec();
+    if (!doc) continue;
+    postIdBySeed.set(spec.seedKey, String(doc._id));
+    for (const [voter, optionIndex] of spec.votes) {
+      const voterId = byUsername.get(voter);
+      if (!voterId) continue;
+      const key = `pollvote-${spec.seedKey}-${voter}`;
+      await PollVote.updateOne(
+        { seedKey: key },
+        { $setOnInsert: { seedKey: key, postId: String(doc._id), userId: voterId, optionIndex } },
+        { upsert: true }
+      );
+    }
+  }
+
   // A demo list owned by Maya
   let listCreated = 0;
   if (mayaId) {
@@ -363,7 +426,7 @@ async function main() {
     if (res.upsertedCount) listCreated++;
   }
 
-  const [uC, pC, lC, rC, bC, fC, nC, listC] = await Promise.all([
+  const [uC, pC, lC, rC, bC, fC, nC, listC, pollVoteC] = await Promise.all([
     User.countDocuments({ seedKey: { $exists: true } }),
     Post.countDocuments({ seedKey: { $exists: true } }),
     Like.countDocuments({ seedKey: { $exists: true } }),
@@ -372,6 +435,7 @@ async function main() {
     Follow.countDocuments({ seedKey: { $exists: true } }),
     Notification.countDocuments({ seedKey: { $exists: true } }),
     ChirpList.countDocuments({ seedKey: { $exists: true } }),
+    PollVote.countDocuments({ seedKey: { $exists: true } }),
   ]);
   console.log("Seed complete (idempotent upserts):");
   console.log(`  users:        ${uC} (new follows inserted this run: ${followCount})`);
@@ -382,6 +446,7 @@ async function main() {
   console.log(`  follows:      ${fC}`);
   console.log(`  notifications:${nC} (new: ${notifCount})`);
   console.log(`  lists:        ${listC} (new: ${listCreated})`);
+  console.log(`  poll votes:   ${pollVoteC} (new poll posts this run: ${pollCreated})`);
   console.log(`Demo accounts (password ${DEMO_PASSWORD}): maya@chirp.example.test, dev@chirp.example.test, sofia@chirp.example.test`);
   await mongoose.disconnect();
 }

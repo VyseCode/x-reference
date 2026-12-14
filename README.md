@@ -135,11 +135,12 @@ All responses use `{ok:true,data,meta?}` / `{ok:false,error:{code,message,detail
 | GET/POST | `/api/lists` | ✓ | List index / create |
 | GET/PATCH/DELETE | `/api/lists/:id` | ✓ owner | List CRUD; `?posts=1` member feed |
 | POST/DELETE | `/api/lists/:id/members` | ✓ owner | Add `{userId}` / remove `?userId=` |
+| POST | `/api/posts/:id/poll/vote` | ✓ | Cast one idempotent poll vote `{optionIndex}` (issue #1) |
 
 ## Simulation boundary
 
 - **Real:** authentication (bcrypt + JWT), authorization (service-layer ownership checks, ownership-hiding 404s), posts/replies/likes/reposts/bookmarks/follows/notifications/lists CRUD, cursor pagination, counters, search, trends computation.
-- **Simulated:** media attachments are CSS gradient cards labeled "Simulated media" (no uploads, no external images); composer extras (GIF/poll/emoji/schedule/location buttons) insert placeholder text or toggle the simulated-media preview — they never claim a real upload occurred; density is a persisted preference with no layout change; there is no email delivery, password reset, realtime push (poll-on-refresh via remount), or ads.
+- **Simulated:** media attachments are CSS gradient cards labeled "Simulated media" (no uploads, no external images); composer extras (GIF/emoji/schedule/location buttons) insert placeholder text or toggle the simulated-media preview — they never claim a real upload occurred; polls are real structured posts (2–4 options, one vote per user, expiry) with no realtime push — results refresh on navigation/`chirp:refresh`; density is a persisted preference with no layout change; there is no email delivery, password reset, realtime push (poll-on-refresh via remount), or ads.
 - **Seam:** `lib/events.ts#publish()` and the service layer are where real push/email/storage adapters would attach without route changes.
 
 ## Known limitations
