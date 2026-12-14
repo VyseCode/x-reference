@@ -68,6 +68,22 @@ export function publicUser(u: LeanUser): PublicUser {
   };
 }
 
+export interface PublicPollOption {
+  label: string;
+  votes: number;
+  /** Share of total votes, 0–100 rounded to an integer. 0 when there are no votes. */
+  percent: number;
+}
+
+export interface PublicPoll {
+  options: PublicPollOption[];
+  endsAt: string;
+  expired: boolean;
+  totalVotes: number;
+  /** The viewer's chosen option index, or null when they have not voted (or are anonymous). */
+  myVote: number | null;
+}
+
 export interface PublicPost {
   id: string;
   content: string;
@@ -84,6 +100,7 @@ export interface PublicPost {
   likedByMe: boolean;
   repostedByMe: boolean;
   bookmarkedByMe: boolean;
+  poll: PublicPoll | null;
   createdAt: string;
 }
 

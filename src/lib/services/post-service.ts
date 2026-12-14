@@ -1,7 +1,8 @@
 import mongoose from "mongoose";
 import { connectDB } from "../db";
-import { Bookmark, Follow, Like, Notification, Post, Repost, User } from "../models";
+import { Bookmark, Follow, Like, Notification, PollVote, Post, Repost, User } from "../models";
 import { badRequest, notFound } from "../errors";
+import { POLL_DURATIONS, type PollDurationKey } from "../schemas";
 import { extractHashtags, extractMentions } from "../search";
 import { publish } from "../events";
 import { hydratePosts, POST_SELECT } from "./hydrate";
@@ -30,7 +31,14 @@ async function notifyIfNeeded(opts: {
 
 export async function createPost(
   authorId: string,
-  input: { content: string; replyToId?: string; quotePostId?: string; mediaKind?: string; mediaHue?: number },
+  input: {
+    content: string;
+    replyToId?: string;
+    quotePostId?: string;
+    mediaKind?: string;
+    mediaHue?: number;
+    poll?: { options: string[]; duration: PollDurationKey };
+  },
   clientMutationId?: string
 ): Promise<PublicPost> {
   await connectDB();
@@ -58,6 +66,9 @@ export async function createPost(
     mentions,
     mediaKind: (input.mediaKind ?? "none") as "none" | "gradient",
     mediaHue: input.mediaHue ?? 200,
+    poll: input.poll
+      ? { options: input.poll.options, endsAt: new Date(Date.now() + POLL_DURATIONS[input.poll.duration]) }
+      : null,
   });
 
   await User.updateOne({ _id: authorId }, { $inc: { postCount: 1 } });
@@ -124,6 +135,7 @@ export async function deletePost(postId: string, requesterId: string): Promise<v
     Repost.deleteMany({ postId }),
     Bookmark.deleteMany({ postId }),
     Notification.deleteMany({ postId }),
+    PollVote.deleteMany({ postId }),
     Post.deleteMany({ replyToId: postId }),
   ]);
   await User.updateOne({ _id: requesterId }, { $inc: { postCount: -1 } });
@@ -345,6 +357,38 @@ export async function setBookmarked(postId: string, userId: string, want: boolea
     await Bookmark.deleteOne({ _id: existing._id });
   }
   return { bookmarked: want };
+}
+
+/**
+ * Cast (or re-read) the viewer's single vote on a poll post.
+ * Idempotent: the unique {postId,userId} index means a second vote returns
+ * the existing choice unchanged. Voting on your own poll is allowed (X-like).
+ * Throws 404 when the post is missing or has no poll, 400 when the poll has
+ * expired or the option index is out of range.
+ */
+export async function votePoll(
+  postId: string,
+  userId: string,
+  optionIndex: number
+): Promise<{ poll: NonNullable<PublicPost["poll"]> }> {
+  await connectDB();
+  const post = await Post.findById(postId).select(POST_SELECT).lean().exec();
+  if (!post?.poll?.options?.length) throw notFound("Poll not found");
+  const options: string[] = post.poll.options;
+  if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= options.length) {
+    throw badRequest("Invalid poll option");
+  }
+  if (new Date(post.poll.endsAt).getTime() <= Date.now()) {
+    throw badRequest("This poll has ended");
+  }
+  try {
+    await PollVote.create({ postId, userId, optionIndex });
+  } catch (err) {
+    if (!(err && typeof err === "object" && (err as { code?: number }).code === 11000)) throw err;
+    // Already voted — fall through and return the existing vote unchanged.
+  }
+  const [hydrated] = await hydratePosts([post as never], userId);
+  return { poll: hydrated.poll as NonNullable<PublicPost["poll"]> };
 }
 
 export function encodeNextCursor(lastCreatedAt: Date, lastId: string): string {

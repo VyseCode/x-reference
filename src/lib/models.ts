@@ -44,6 +44,19 @@ const postSchema = new Schema(
     likeCount: { type: Number, default: 0, min: 0 },
     repostCount: { type: Number, default: 0, min: 0 },
     viewCount: { type: Number, default: 0, min: 0 },
+    // Polls (issue #1): top-level posts only. `options` are labels; vote
+    // counts live in PollVote rows (auditable, one vote per user) and are
+    // aggregated in hydratePosts — never denormalized onto the post.
+    poll: {
+      type: new Schema(
+        {
+          options: { type: [String], default: [] },
+          endsAt: { type: Date, required: true },
+        },
+        { _id: false }
+      ),
+      default: null,
+    },
   },
   { timestamps: true, strict: true }
 );
@@ -124,6 +137,18 @@ const listSchema = new Schema(
 );
 listSchema.index({ ownerId: 1, createdAt: -1 });
 
+const pollVoteSchema = new Schema(
+  {
+    seedKey: { type: String, unique: true, sparse: true },
+    postId: { type: Schema.Types.ObjectId, ref: "Post", required: true },
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    optionIndex: { type: Number, required: true, min: 0, max: 3 },
+  },
+  { timestamps: true, strict: true }
+);
+pollVoteSchema.index({ postId: 1, userId: 1 }, { unique: true });
+pollVoteSchema.index({ postId: 1, optionIndex: 1 });
+
 export type UserDoc = InferSchemaType<typeof userSchema>;
 export type PostDoc = InferSchemaType<typeof postSchema>;
 export type LikeDoc = InferSchemaType<typeof likeSchema>;
@@ -132,6 +157,7 @@ export type BookmarkDoc = InferSchemaType<typeof bookmarkSchema>;
 export type FollowDoc = InferSchemaType<typeof followSchema>;
 export type NotificationDoc = InferSchemaType<typeof notificationSchema>;
 export type ListDoc = InferSchemaType<typeof listSchema>;
+export type PollVoteDoc = InferSchemaType<typeof pollVoteSchema>;
 
 export const User: Model<UserDoc> = (mongoose.models.User as Model<UserDoc>) ?? mongoose.model<UserDoc>("User", userSchema);
 export const Post: Model<PostDoc> = (mongoose.models.Post as Model<PostDoc>) ?? mongoose.model<PostDoc>("Post", postSchema);
@@ -142,5 +168,6 @@ export const Follow: Model<FollowDoc> = (mongoose.models.Follow as Model<FollowD
 export const Notification: Model<NotificationDoc> =
   (mongoose.models.Notification as Model<NotificationDoc>) ?? mongoose.model<NotificationDoc>("Notification", notificationSchema);
 export const ChirpList: Model<ListDoc> = (mongoose.models.ChirpList as Model<ListDoc>) ?? mongoose.model<ListDoc>("ChirpList", listSchema);
+export const PollVote: Model<PollVoteDoc> = (mongoose.models.PollVote as Model<PollVoteDoc>) ?? mongoose.model<PollVoteDoc>("PollVote", pollVoteSchema);
 
 export { AVATAR_COLORS };
